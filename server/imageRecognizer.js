@@ -3,11 +3,22 @@ import os from 'node:os';
 import { recognizeBookingCodes } from './codeRecognizer.js';
 
 let workerPromise = null;
+let rejectActiveError = null;
+let ocrQueue = Promise.resolve();
 
 async function getOcrWorker() {
   if (!workerPromise) {
     workerPromise = createWorker('eng', 1, {
-      cachePath: os.tmpdir()
+      cachePath: os.tmpdir(),
+      errorHandler: (err) => {
+        workerPromise = null;
+        if (rejectActiveError) {
+          rejectActiveError(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+    }).catch((err) => {
+      workerPromise = null;
+      throw err;
     });
   }
   return workerPromise;
@@ -15,21 +26,45 @@ async function getOcrWorker() {
 
 export async function terminateOcrWorker() {
   if (workerPromise) {
-    const worker = await workerPromise;
+    const worker = await workerPromise.catch(() => null);
     workerPromise = null;
-    await worker.terminate();
+    if (worker) {
+      await worker.terminate().catch(() => {});
+    }
   }
 }
 
-export async function extractTextFromImageBuffer(buffer) {
-  const worker = await getOcrWorker();
-  const { data } = await worker.recognize(buffer);
-  return (data?.text || '').trim();
+export function extractTextFromImageBuffer(buffer, timeoutMs = 15000) {
+  const run = async () => {
+    let timer;
+    try {
+      return await Promise.race([
+        (async () => {
+          const worker = await getOcrWorker();
+          const { data } = await worker.recognize(buffer);
+          return (data?.text || '').trim();
+        })(),
+        new Promise((_, reject) => {
+          rejectActiveError = reject;
+          timer = setTimeout(() => reject(new Error('OCR timed out')), timeoutMs);
+        })
+      ]);
+    } catch (err) {
+      workerPromise = null;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      rejectActiveError = null;
+    }
+  };
+  const next = ocrQueue.then(run, run);
+  ocrQueue = next.catch(() => {});
+  return next;
 }
 
 export async function extractTextFromImageUrl(url) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
