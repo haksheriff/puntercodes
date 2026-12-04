@@ -181,8 +181,10 @@ export function createApp(customDbPath = null) {
 
     const targets = targetRes.targets || [];
     const results = new Array(targets.length);
-    const concurrency = Math.min(process.env.VERCEL ? 3 : 2, targets.length || 1);
-    const ocrDeadlineMs = process.env.VERCEL ? Date.now() + 25000 : 0;
+    const concurrency = Math.min(process.env.VERCEL ? 4 : 2, targets.length || 1);
+    const ocrDeadlineMs = process.env.VERCEL
+      ? Date.now() + (punterId ? 8000 : 12000)
+      : 0;
     let cursor = 0;
 
     async function worker() {

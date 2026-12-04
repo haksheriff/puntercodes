@@ -222,7 +222,7 @@ async function fetchFromXApi(handle, bearerToken) {
 
 async function fetchFromSyndication(handle) {
   const url = `https://syndication.twitter.com/srv/timeline-profile/screen-name/${encodeURIComponent(handle)}`;
-  const res = await fetchWithTimeout(url);
+  const res = await fetchWithTimeout(url, {}, 4500);
   if (!res.ok) {
     throw new Error(`X Syndication returned HTTP ${res.status}`);
   }
@@ -260,10 +260,9 @@ async function getDynamicHealthyMirrors() {
 }
 
 async function fetchFromNitterMirrors(handle, configuredMirrors) {
-  const dynamic = await getDynamicHealthyMirrors();
-  const allMirrors = Array.from(
-    new Set([...configuredMirrors, ...dynamic].map((m) => m.trim().replace(/\/+$/, '')).filter(Boolean))
-  );
+  const baseList = configuredMirrors.map((m) => m.trim().replace(/\/+$/, '')).filter(Boolean);
+  const dynamic = baseList.length >= 3 ? [] : await getDynamicHealthyMirrors();
+  const allMirrors = Array.from(new Set([...baseList, ...dynamic]));
   if (!allMirrors.length) {
     throw new Error('No Nitter mirrors configured');
   }
@@ -274,12 +273,12 @@ async function fetchFromNitterMirrors(handle, configuredMirrors) {
 
   const rotated = [...allMirrors.slice(startIdx), ...allMirrors.slice(0, startIdx)];
   const ready = rotated.filter((m) => (mirrorCooldownUntil.get(m) || 0) <= now);
-  const candidates = ready.length > 0 ? ready : rotated;
+  const candidates = (ready.length > 0 ? ready : rotated).slice(0, 3);
 
   const errors = [];
   for (const cleanBase of candidates) {
     try {
-      const res = await fetchWithTimeout(`${cleanBase}/${encodeURIComponent(handle)}/rss`, {}, 6000);
+      const res = await fetchWithTimeout(`${cleanBase}/${encodeURIComponent(handle)}/rss`, {}, 3500);
       if (!res.ok) {
         if (res.status === 429 || res.status === 403 || res.status === 451 || res.status >= 500) {
           mirrorCooldownUntil.set(cleanBase, Date.now() + 60 * 1000);
@@ -469,12 +468,15 @@ export async function ingestTweetsForPunter(store, punter, tweets, source = 'liv
         return Number.isNaN(ts) || ts >= scanCutoffMs;
       });
 
+  const alreadyScannedIds = await store.getScanLogTweetIds(punter.id);
+  const logEntries = [];
+  const codeEntries = [];
+
   let scannedCount = 0;
-  let newCodesCount = 0;
   let matchedTweetsCount = 0;
 
   for (const tweet of recentTweets) {
-    const alreadyScanned = await store.hasScanLog(punter.id, String(tweet.id));
+    const alreadyScanned = alreadyScannedIds.has(String(tweet.id));
     const textRecognized = recognizeBookingCodes(tweet.text, {
       defaultBookmaker: punter.specialty_bookmaker
     }).map((item) => ({
@@ -528,7 +530,7 @@ export async function ingestTweetsForPunter(store, punter, tweets, source = 'liv
     const hasCode = recognized.length > 0;
     if (hasCode) matchedTweetsCount += 1;
 
-    await store.upsertScanLog({
+    logEntries.push({
       punterId: punter.id,
       tweetId: String(tweet.id),
       tweetText: tweet.text || '[Screenshot tweet]',
@@ -547,7 +549,7 @@ export async function ingestTweetsForPunter(store, punter, tweets, source = 'liv
           ? `[Screenshot OCR]\n${item.ocrExcerpt}`
           : '[Screenshot]';
 
-      const inserted = await store.insertBookingCode({
+      codeEntries.push({
         punterId: punter.id,
         tweetId: String(tweet.id),
         tweetUrl: tweet.url || `https://x.com/${punter.handle}/status/${tweet.id}`,
@@ -563,11 +565,11 @@ export async function ingestTweetsForPunter(store, punter, tweets, source = 'liv
         bookingUrl: item.bookingUrl || '',
         scrapedAt: nowIso
       });
-      if (inserted) {
-        newCodesCount += 1;
-      }
     }
   }
+
+  await store.upsertScanLogsBatch(logEntries);
+  const newCodesCount = await store.insertBookingCodesBatch(codeEntries);
 
   if (!options.skipStatusUpdate) {
     const statusLabel = source === 'demo' ? 'demo' : 'ok';

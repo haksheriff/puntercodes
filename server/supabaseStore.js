@@ -409,6 +409,64 @@ export function createSupabaseStore({ url, serviceRoleKey, anonKey }) {
       }
     },
 
+    async getScanLogTweetIds(punterId) {
+      const { data } = await supabase
+        .from('scan_logs')
+        .select('tweet_id')
+        .eq('punter_id', Number(punterId));
+      return new Set((data || []).map((r) => String(r.tweet_id)));
+    },
+
+    async upsertScanLogsBatch(entries) {
+      if (!entries.length) return;
+      const punterId = Number(entries[0].punterId);
+      const tweetIds = entries.map((e) => String(e.tweetId));
+      const { data: existing } = await supabase
+        .from('scan_logs')
+        .select('tweet_id, has_booking_code')
+        .eq('punter_id', punterId)
+        .in('tweet_id', tweetIds);
+      const prevHasCode = new Map((existing || []).map((r) => [String(r.tweet_id), Boolean(r.has_booking_code)]));
+
+      const rows = entries.map((e) => ({
+        punter_id: Number(e.punterId),
+        tweet_id: String(e.tweetId),
+        tweet_text: e.tweetText,
+        tweet_created_at: e.tweetCreatedAt,
+        has_booking_code: Boolean(prevHasCode.get(String(e.tweetId)) || e.hasBookingCode),
+        source: e.source,
+        scanned_at: e.scannedAt
+      }));
+
+      await supabase.from('scan_logs').upsert(rows, { onConflict: 'punter_id,tweet_id' });
+    },
+
+    async insertBookingCodesBatch(entries) {
+      if (!entries.length) return 0;
+      const rows = entries.map((entry) => ({
+        punter_id: Number(entry.punterId),
+        tweet_id: String(entry.tweetId),
+        tweet_url: entry.tweetUrl || '',
+        tweet_text: entry.tweetText,
+        tweet_created_at: entry.tweetCreatedAt,
+        code: entry.code,
+        bookmaker: entry.bookmaker,
+        odds: entry.odds || '',
+        confidence: entry.confidence,
+        match_reason: entry.matchReason,
+        source_type: entry.sourceType,
+        media_url: entry.mediaUrl || '',
+        booking_url: entry.bookingUrl || '',
+        scraped_at: entry.scrapedAt
+      }));
+
+      const { data } = await supabase
+        .from('booking_codes')
+        .upsert(rows, { onConflict: 'punter_id,tweet_id,code', ignoreDuplicates: true })
+        .select('id');
+      return Array.isArray(data) ? data.length : 0;
+    },
+
     async hasScanLog(punterId, tweetId) {
       const { data } = await supabase
         .from('scan_logs')

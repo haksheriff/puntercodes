@@ -35,6 +35,7 @@ export function App() {
 
   const [loading, setLoading] = useState(true);
   const [scanningAll, setScanningAll] = useState(false);
+  const [scanProgress, setScanProgress] = useState('');
   const [scanningId, setScanningId] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -168,24 +169,53 @@ export function App() {
   }
 
   async function handleScanSelected() {
+    const targets = dashboard.punters.filter((p) => p.is_selected);
+    if (!targets.length) return;
     setScanningAll(true);
+    setScanProgress(`0/${targets.length}`);
+
+    let completed = 0;
+    let totalNew = 0;
+    let errCount = 0;
+    let cursor = 0;
+    const concurrency = 2;
+
+    async function runWorker() {
+      while (cursor < targets.length) {
+        const target = targets[cursor++];
+        try {
+          const res = await api.scan({ punterId: target.id });
+          const r = res.results?.[0];
+          if (r?.status === 'error') {
+            errCount += 1;
+          } else {
+            totalNew += r?.newCodesCount || 0;
+          }
+        } catch {
+          errCount += 1;
+        } finally {
+          completed += 1;
+          setScanProgress(`${completed}/${targets.length}`);
+        }
+      }
+    }
+
     try {
-      const res = await api.scan({});
-      const totalNew = (res.results || []).reduce((acc, r) => acc + (r.newCodesCount || 0), 0);
-      const errCount = (res.results || []).filter((r) => r.status === 'error').length;
+      await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => runWorker()));
       if (errCount > 0) {
         showToast(
-          `Scanned ${res.results.length} accounts (${totalNew} new codes, ${errCount} had scrape issues — see Twitter Accounts)`,
+          `Scanned ${targets.length} accounts (${totalNew} new codes, ${errCount} had scrape issues)`,
           totalNew > 0 ? 'ok' : 'error'
         );
       } else {
-        showToast(`Scanned ${res.results.length} selected accounts — ${totalNew} new booking codes found`);
+        showToast(`Scanned ${targets.length} selected accounts — ${totalNew} new booking codes found`);
       }
       await refreshDashboard();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
       setScanningAll(false);
+      setScanProgress('');
     }
   }
 
@@ -505,7 +535,7 @@ export function App() {
                 disabled={scanningAll || dashboard.stats.selectedPunters === 0}
               >
                 <RefreshCw size={15} className={scanningAll ? 'spin' : ''} />
-                {scanningAll ? 'Scanning...' : 'Scan Accounts'}
+                {scanningAll ? `Scanning ${scanProgress}...` : 'Scan Accounts'}
               </button>
             </div>
           </header>

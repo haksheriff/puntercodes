@@ -377,6 +377,67 @@ export function createSqliteStore(dbPath) {
       ).run(displayName || '', bio || '', avatarUrl || '', Number(id));
     },
 
+    async getScanLogTweetIds(punterId) {
+      const rows = db
+        .prepare('SELECT tweet_id FROM scan_logs WHERE punter_id = ?')
+        .all(Number(punterId));
+      return new Set(rows.map((r) => String(r.tweet_id)));
+    },
+
+    async upsertScanLogsBatch(entries) {
+      if (!entries.length) return;
+      const stmt = db.prepare(
+        `INSERT INTO scan_logs (punter_id, tweet_id, tweet_text, tweet_created_at, has_booking_code, source, scanned_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(punter_id, tweet_id) DO UPDATE SET
+           has_booking_code = MAX(scan_logs.has_booking_code, excluded.has_booking_code),
+           scanned_at = excluded.scanned_at`
+      );
+      for (const e of entries) {
+        stmt.run(
+          Number(e.punterId),
+          String(e.tweetId),
+          e.tweetText,
+          e.tweetCreatedAt,
+          e.hasBookingCode ? 1 : 0,
+          e.source,
+          e.scannedAt
+        );
+      }
+    },
+
+    async insertBookingCodesBatch(entries) {
+      if (!entries.length) return 0;
+      const stmt = db.prepare(
+        `INSERT INTO booking_codes (
+           punter_id, tweet_id, tweet_url, tweet_text, tweet_created_at,
+           code, bookmaker, odds, confidence, match_reason, source_type, media_url, booking_url, scraped_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(punter_id, tweet_id, code) DO NOTHING`
+      );
+      let insertedCount = 0;
+      for (const entry of entries) {
+        const info = stmt.run(
+          Number(entry.punterId),
+          String(entry.tweetId),
+          entry.tweetUrl || '',
+          entry.tweetText,
+          entry.tweetCreatedAt,
+          entry.code,
+          entry.bookmaker,
+          entry.odds || '',
+          entry.confidence,
+          entry.matchReason,
+          entry.sourceType,
+          entry.mediaUrl || '',
+          entry.bookingUrl || '',
+          entry.scrapedAt
+        );
+        if (info.changes > 0) insertedCount += 1;
+      }
+      return insertedCount;
+    },
+
     async hasScanLog(punterId, tweetId) {
       return Boolean(
         db.prepare('SELECT 1 FROM scan_logs WHERE punter_id = ? AND tweet_id = ?').get(Number(punterId), String(tweetId))
