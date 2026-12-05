@@ -75,7 +75,8 @@ export function createApp(customDbPath = null) {
       const user = await getAuthUser(req);
       const data = await store.getDashboard({
         userId: user ? user.id : null,
-        period: req.query.period || '2d',
+        period: req.query.period || 'today',
+        todayStart: typeof req.query.todayStart === 'string' ? req.query.todayStart : null,
         favoritesOnly: req.query.favoritesOnly === 'true',
         punterId: req.query.punterId ? Number(req.query.punterId) : null,
         bookmaker: req.query.bookmaker || 'all',

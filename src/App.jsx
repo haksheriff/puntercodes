@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Menu,
@@ -16,7 +16,7 @@ import { AddPuntersModal, AuthModal, PasteTweetModal } from './components/Modals
 
 export function App() {
   const [activeTab, setActiveTab] = useState('codes'); // codes | accounts | logs | settings
-  const [period, setPeriod] = useState('2d');
+  const [period, setPeriod] = useState('today');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [selectedPunterId, setSelectedPunterId] = useState(null);
   const [bookmakerFilter, setBookmakerFilter] = useState('all');
@@ -37,6 +37,8 @@ export function App() {
   const [scanningAll, setScanningAll] = useState(false);
   const [scanProgress, setScanProgress] = useState('');
   const [scanningId, setScanningId] = useState(null);
+  const autoScanStartedRef = useRef(false);
+  const batchScanningRef = useRef(false);
   const [copiedId, setCopiedId] = useState(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -168,55 +170,80 @@ export function App() {
     showToast(`Copied ${dashboard.codes.length} booking codes to clipboard`);
   }
 
-  async function handleScanSelected() {
-    const targets = dashboard.punters.filter((p) => p.is_selected);
-    if (!targets.length) return;
-    setScanningAll(true);
-    setScanProgress(`0/${targets.length}`);
+  const runBatchScan = useCallback(
+    async (targets, { silent = false } = {}) => {
+      if (!targets.length || batchScanningRef.current) return;
+      batchScanningRef.current = true;
+      setScanningAll(true);
+      setScanProgress(`0/${targets.length}`);
 
-    let completed = 0;
-    let totalNew = 0;
-    let errCount = 0;
-    let cursor = 0;
-    const concurrency = 2;
+      let completed = 0;
+      let totalNew = 0;
+      let errCount = 0;
+      let cursor = 0;
+      const concurrency = 2;
 
-    async function runWorker() {
-      while (cursor < targets.length) {
-        const target = targets[cursor++];
-        try {
-          const res = await api.scan({ punterId: target.id });
-          const r = res.results?.[0];
-          if (r?.status === 'error') {
+      async function runWorker() {
+        while (cursor < targets.length) {
+          const target = targets[cursor++];
+          try {
+            const res = await api.scan({ punterId: target.id });
+            const r = res.results?.[0];
+            if (r?.status === 'error') {
+              errCount += 1;
+            } else {
+              totalNew += r?.newCodesCount || 0;
+            }
+          } catch {
             errCount += 1;
-          } else {
-            totalNew += r?.newCodesCount || 0;
+          } finally {
+            completed += 1;
+            setScanProgress(`${completed}/${targets.length}`);
           }
-        } catch {
-          errCount += 1;
-        } finally {
-          completed += 1;
-          setScanProgress(`${completed}/${targets.length}`);
         }
       }
-    }
 
-    try {
-      await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => runWorker()));
-      if (errCount > 0) {
-        showToast(
-          `Scanned ${targets.length} accounts (${totalNew} new codes, ${errCount} had scrape issues)`,
-          totalNew > 0 ? 'ok' : 'error'
-        );
-      } else {
-        showToast(`Scanned ${targets.length} selected accounts — ${totalNew} new booking codes found`);
+      try {
+        await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => runWorker()));
+        if (!silent) {
+          if (errCount > 0) {
+            showToast(
+              `Scanned ${targets.length} accounts (${totalNew} new codes, ${errCount} had scrape issues)`,
+              totalNew > 0 ? 'ok' : 'error'
+            );
+          } else {
+            showToast(`Scanned ${targets.length} selected accounts — ${totalNew} new booking codes found`);
+          }
+        } else if (totalNew > 0) {
+          showToast(`Auto-scan complete — ${totalNew} new booking code${totalNew === 1 ? '' : 's'} found`);
+        }
+        await refreshDashboard();
+      } catch (err) {
+        if (!silent) {
+          showToast(err.message, 'error');
+        }
+      } finally {
+        batchScanningRef.current = false;
+        setScanningAll(false);
+        setScanProgress('');
       }
-      await refreshDashboard();
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setScanningAll(false);
-      setScanProgress('');
+    },
+    [refreshDashboard, showToast]
+  );
+
+  // Always auto-scan selected accounts once per page load/refresh without re-triggering on filter changes
+  useEffect(() => {
+    if (loading || autoScanStartedRef.current || dashboard.punters.length === 0) return;
+    autoScanStartedRef.current = true;
+    const selectedTargets = dashboard.punters.filter((p) => p.is_selected);
+    if (selectedTargets.length > 0) {
+      runBatchScan(selectedTargets, { silent: true });
     }
+  }, [loading, dashboard.punters, runBatchScan]);
+
+  function handleScanSelected() {
+    const targets = dashboard.punters.filter((p) => p.is_selected);
+    runBatchScan(targets, { silent: false });
   }
 
   async function handleScanOne(punter) {

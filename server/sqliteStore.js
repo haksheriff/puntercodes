@@ -2,10 +2,12 @@ import crypto from 'node:crypto';
 import {
   createDatabase,
   DEFAULT_NITTER_INSTANCES,
+  getPeriodCutoffIso,
   getSetting as dbGetSetting,
   hashPassword,
   normalizeHandle,
   purgeExpiredTweetsAndCodes,
+  resolveTodayIso,
   RETENTION_DAYS,
   seedInitialDataIfEmpty,
   setSetting as dbSetSetting,
@@ -17,10 +19,8 @@ export function createSqliteStore(dbPath) {
   seedInitialDataIfEmpty(db);
   purgeExpiredTweetsAndCodes(db, RETENTION_DAYS);
 
-  function listPunters(userId = null) {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayIso = todayStart.toISOString();
+  function listPunters(userId = null, todayStart = null) {
+    const todayIso = resolveTodayIso(todayStart);
 
     return db
       .prepare(
@@ -144,26 +144,15 @@ export function createSqliteStore(dbPath) {
       }
     },
 
-    async listPunters(userId = null) {
-      return listPunters(userId);
+    async listPunters(userId = null, todayStart = null) {
+      return listPunters(userId, todayStart);
     },
 
-    async getDashboard({ userId = null, period = '2d', favoritesOnly = false, punterId = null, bookmaker = 'all', search = '' }) {
+    async getDashboard({ userId = null, period = 'today', todayStart = null, favoritesOnly = false, punterId = null, bookmaker = 'all', search = '' }) {
       purgeExpiredTweetsAndCodes(db, RETENTION_DAYS);
 
-      let cutoffIso = null;
       const now = new Date();
-      if (period === 'today') {
-        const start = new Date(now);
-        start.setHours(0, 0, 0, 0);
-        cutoffIso = start.toISOString();
-      } else if (period === '24h') {
-        cutoffIso = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
-      } else if (period === '2d') {
-        cutoffIso = new Date(now.getTime() - 2 * 24 * 3600 * 1000).toISOString();
-      } else if (period === '3d' || period === '7d') {
-        cutoffIso = new Date(now.getTime() - 3 * 24 * 3600 * 1000).toISOString();
-      }
+      const cutoffIso = getPeriodCutoffIso(period, todayStart, now);
 
       const whereClauses = [];
       const params = [userId ?? -1];
@@ -217,17 +206,16 @@ export function createSqliteStore(dbPath) {
         )
         .all(...params);
 
-      const punters = listPunters(userId);
+      const punters = listPunters(userId, todayStart);
       const bookmakers = db
         .prepare('SELECT DISTINCT bookmaker FROM booking_codes ORDER BY bookmaker ASC')
         .all()
         .map((r) => r.bookmaker);
 
-      const todayStart = new Date(now);
-      todayStart.setHours(0, 0, 0, 0);
+      const todayIso = resolveTodayIso(todayStart, now);
       const todayCountRow = db
         .prepare('SELECT COUNT(*) AS cnt FROM booking_codes WHERE tweet_created_at >= ?')
-        .get(todayStart.toISOString());
+        .get(todayIso);
 
       return {
         punters,

@@ -42,6 +42,9 @@ export const api = {
   getDashboard(params = {}) {
     const qs = new URLSearchParams();
     if (params.period) qs.set('period', params.period);
+    const localMidnight = new Date();
+    localMidnight.setHours(0, 0, 0, 0);
+    qs.set('todayStart', localMidnight.toISOString());
     if (params.favoritesOnly) qs.set('favoritesOnly', 'true');
     if (params.punterId) qs.set('punterId', String(params.punterId));
     if (params.bookmaker && params.bookmaker !== 'all') qs.set('bookmaker', params.bookmaker);

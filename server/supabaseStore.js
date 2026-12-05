@@ -2,7 +2,9 @@ import { createClient } from '@supabase/supabase-js';
 import {
   DEFAULT_NITTER_INSTANCES,
   DEFAULT_PUNTERS,
+  getPeriodCutoffIso,
   normalizeHandle,
+  resolveTodayIso,
   RETENTION_DAYS
 } from './db.js';
 
@@ -105,11 +107,9 @@ export function createSupabaseStore({ url, serviceRoleKey, anonKey }) {
     };
   }
 
-  async function listPunters(userId = null) {
+  async function listPunters(userId = null, todayStart = null) {
     await ensureSeeded();
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayIso = todayStart.toISOString();
+    const todayIso = resolveTodayIso(todayStart);
 
     const [{ data: punters }, favSet, { data: codeMeta }] = await Promise.all([
       supabase.from('punters').select('*'),
@@ -183,26 +183,15 @@ export function createSupabaseStore({ url, serviceRoleKey, anonKey }) {
 
     listPunters,
 
-    async getDashboard({ userId = null, period = '2d', favoritesOnly = false, punterId = null, bookmaker = 'all', search = '' }) {
+    async getDashboard({ userId = null, period = 'today', todayStart = null, favoritesOnly = false, punterId = null, bookmaker = 'all', search = '' }) {
       await ensureSeeded();
       await this.purgeExpired(RETENTION_DAYS);
 
-      let cutoffIso = null;
       const now = new Date();
-      if (period === 'today') {
-        const start = new Date(now);
-        start.setHours(0, 0, 0, 0);
-        cutoffIso = start.toISOString();
-      } else if (period === '24h') {
-        cutoffIso = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
-      } else if (period === '2d') {
-        cutoffIso = new Date(now.getTime() - 2 * 24 * 3600 * 1000).toISOString();
-      } else if (period === '3d' || period === '7d') {
-        cutoffIso = new Date(now.getTime() - 3 * 24 * 3600 * 1000).toISOString();
-      }
+      const cutoffIso = getPeriodCutoffIso(period, todayStart, now);
 
       const [punters, settings] = await Promise.all([
-        listPunters(userId),
+        listPunters(userId, todayStart),
         getSettingsObject()
       ]);
 
@@ -218,9 +207,6 @@ export function createSupabaseStore({ url, serviceRoleKey, anonKey }) {
 
       const { data: rawCodes } = await query;
 
-      const todayStart = new Date(now);
-      todayStart.setHours(0, 0, 0, 0);
-      const todayIso = todayStart.toISOString();
       const qLower = search.trim().toLowerCase();
 
       const allEnriched = (rawCodes || [])

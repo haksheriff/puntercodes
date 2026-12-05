@@ -165,6 +165,43 @@ export const RETENTION_DAYS = 3;
 export const DEFAULT_NITTER_INSTANCES =
   'https://nitter.netbub.com,https://nitter.mizuki.st,https://nitter.kareem.one,https://nitter.mie.foundation';
 
+const PERIOD_HOURS = {
+  '24h': 24,
+  '2d': 48,
+  '3d': 72,
+  '7d': 72
+};
+
+/**
+ * Resolves a validated client local midnight ISO timestamp, falling back to server midnight.
+ */
+export function resolveTodayIso(todayStart = null, now = new Date()) {
+  if (typeof todayStart === 'string' && todayStart.trim()) {
+    const parsed = new Date(todayStart);
+    // Allow +/- 48h from server clock to accommodate timezones and modest client clock skew
+    if (!Number.isNaN(parsed.getTime()) && Math.abs(now.getTime() - parsed.getTime()) <= 48 * 3600 * 1000) {
+      return parsed.toISOString();
+    }
+  }
+  const fallback = new Date(now);
+  fallback.setHours(0, 0, 0, 0);
+  return fallback.toISOString();
+}
+
+/**
+ * Computes the lower-bound ISO timestamp for a dashboard period filter.
+ */
+export function getPeriodCutoffIso(period = 'today', todayStart = null, now = new Date()) {
+  if (period === 'today') {
+    return resolveTodayIso(todayStart, now);
+  }
+  const hours = PERIOD_HOURS[period];
+  if (hours) {
+    return new Date(now.getTime() - hours * 3600 * 1000).toISOString();
+  }
+  return null;
+}
+
 /**
  * Deletes booking codes and scan logs whose tweet_created_at is older than RETENTION_DAYS (3 days).
  */

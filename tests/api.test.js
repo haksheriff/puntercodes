@@ -94,7 +94,18 @@ test('API full flow: 15 default punters, auth-gated favorites, ingest, copy trac
     assert.equal(ingestBody.stats.matchedTweetsCount, 1);
     assert.equal(ingestBody.stats.newCodesCount, 1);
 
-    // 6. Filter dashboard to this user's favourite punter and record copy
+    // 6. Default dashboard period defaults to 'today' and respects todayStart local midnight cutoff
+    const defaultDashRes = await fetch(
+      `${srv.baseUrl}/api/dashboard?favoritesOnly=true&punterId=${targetPunter.id}&todayStart=${encodeURIComponent(
+        new Date(Date.now() - 30 * 60 * 1000).toISOString()
+      )}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const defaultDash = await defaultDashRes.json();
+    assert.equal(defaultDash.codes.length, 1);
+    assert.equal(defaultDash.codes[0].code, 'SP88Z4KM');
+
+    // Filter dashboard to this user's favourite punter and record copy
     const favDashRes = await fetch(
       `${srv.baseUrl}/api/dashboard?period=today&favoritesOnly=true&punterId=${targetPunter.id}`,
       { headers: { Authorization: `Bearer ${token}` } }
@@ -125,6 +136,29 @@ test('API full flow: 15 default punters, auth-gated favorites, ingest, copy trac
     const oldAndNewBody = await oldAndNewRes.json();
     assert.equal(oldAndNewBody.stats.scannedCount, 1);
     assert.equal(oldAndNewBody.stats.newCodesCount, 1);
+
+    // 8. Default dashboard ('today') excludes yesterday's code while '2d' includes both
+    const todayOnlyRes = await fetch(
+      `${srv.baseUrl}/api/dashboard?favoritesOnly=true&punterId=${targetPunter.id}&todayStart=${encodeURIComponent(
+        new Date(Date.now() - 60 * 60 * 1000).toISOString()
+      )}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const todayOnlyDash = await todayOnlyRes.json();
+    assert.deepEqual(
+      todayOnlyDash.codes.map((c) => c.code),
+      ['SP88Z4KM']
+    );
+
+    const twoDayRes = await fetch(
+      `${srv.baseUrl}/api/dashboard?period=2d&favoritesOnly=true&punterId=${targetPunter.id}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const twoDayDash = await twoDayRes.json();
+    assert.deepEqual(
+      twoDayDash.codes.map((c) => c.code),
+      ['SP88Z4KM', 'NEW77K']
+    );
   } finally {
     await srv.close();
   }
