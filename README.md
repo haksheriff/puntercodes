@@ -5,6 +5,7 @@ A full-stack web application that scans selected punters' Twitter/X accounts, re
 ## Features
 
 - **Twitter / X Scraper Pipeline** (`server/scraper.js`):
+  - For a paid timeline fallback after X API v2, set `BLIPBIRD_API_KEY` on the server and restart. One page per lookup costs $0.15 per 1,000 posts returned, before local filtering. This replaces the retired TwitterAPI.io step only. Leave its old settings field alone and remove the new variable to revert.
   - Supports **X API v2** (optional Bearer Token in Scraper Settings), **X Syndication public timelines**, and **Nitter RSS mirrors** with automatic fallback.
   - Includes a **Paste Tweets** manual ingestion modal per punter as a reliable fallback.
 - **Booking Code Recognition Engine** (`server/codeRecognizer.js`):

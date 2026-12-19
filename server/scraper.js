@@ -354,16 +354,20 @@ async function fetchFromSocialData(handle, apiKey) {
   };
 }
 
-async function fetchFromTwitterApiIo(handle, apiKey) {
+async function fetchTimeline(handle, { source, apiKey }) {
+  const host = source === 'blipbird' ? 'api.blipbird.com' : 'api.twitterapi.io';
   const res = await fetchWithTimeout(
-    `https://api.twitterapi.io/twitter/user/last_tweets?userName=${encodeURIComponent(handle)}`,
-    { headers: { 'X-API-Key': apiKey, Accept: 'application/json' } }
+    `https://${host}/twitter/user/last_tweets?userName=${encodeURIComponent(handle)}`,
+    { headers: { 'X-API-Key': apiKey, Accept: 'application/json' }, redirect: 'error' }
   );
   if (!res.ok) {
-    throw new Error(`TwitterAPI.io failed (${res.status})`);
+    throw new Error(`HTTP ${res.status}`);
   }
   const json = await res.json();
-  const rawTweets = json?.data?.tweets || json?.tweets || [];
+  const rawTweets = json?.data?.tweets ?? json?.tweets;
+  if (json?.status === 'error' || !Array.isArray(rawTweets)) {
+    throw new Error('Invalid timeline response');
+  }
   let profileName = handle;
   let profileBio = '';
   let profilePic = '';
@@ -385,7 +389,7 @@ async function fetchFromTwitterApiIo(handle, apiKey) {
   });
 
   return {
-    source: 'twitterapi.io',
+    source,
     profile: { displayName: profileName, bio: profileBio, avatarUrl: profilePic },
     tweets
   };
@@ -397,7 +401,10 @@ async function fetchFromTwitterApiIo(handle, apiKey) {
 export async function fetchTweetsForHandle(store, handle) {
   const bearerToken = (await store.getSetting('x_bearer_token', '')) || process.env.X_BEARER_TOKEN || '';
   const socialDataKey = (await store.getSetting('socialdata_api_key', '')) || process.env.SOCIALDATA_API_KEY || '';
-  const twitterApiIoKey = (await store.getSetting('twitterapi_io_key', '')) || process.env.TWITTERAPI_IO_KEY || '';
+  const blipbirdKey = process.env.BLIPBIRD_API_KEY?.trim();
+  const timeline = blipbirdKey
+    ? { source: 'blipbird', apiKey: blipbirdKey }
+    : { source: 'twitterapi.io', apiKey: (await store.getSetting('twitterapi_io_key', '')) || process.env.TWITTERAPI_IO_KEY };
   const nitterRaw = await store.getSetting('nitter_instances', DEFAULT_NITTER_INSTANCES);
   const mirrors = nitterRaw.split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -411,11 +418,11 @@ export async function fetchTweetsForHandle(store, handle) {
     }
   }
 
-  if (twitterApiIoKey) {
+  if (timeline.apiKey) {
     try {
-      return await fetchFromTwitterApiIo(handle, twitterApiIoKey);
+      return await fetchTimeline(handle, timeline);
     } catch (err) {
-      errors.push(`TwitterAPI.io: ${err.message}`);
+      errors.push(`${timeline.source}: ${err.message}`);
     }
   }
 
